@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# A full exchange on one machine: two three-member Raft clusters, the processes around them, a trading screen and bots.
+# Local demo with made-up balances. Not a production deployment.
+name: openexchange
+
+x-oe: &oe
+  image: localhost/openexchange/demo:v1.0.0-rc.1
+  # Built here by the keys service. The localhost/ name keeps Compose from looking for it on Docker Hub.
+  pull_policy: never
+  network_mode: service:ui
+  shm_size: 1g
+  restart: unless-stopped
+  volumes: [keys:/keys]
+  depends_on:
+    keys: {condition: service_completed_successfully}
+    postgres: {condition: service_healthy}
+
+services:
+  # Every other container shares this one's network, so the only open port is the trading screen's.
+  ui:
+    build: {context: demo, dockerfile: ui.Dockerfile}
+    image: localhost/openexchange/demo-ui:v1.0.0-rc.1
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    network_mode: service:ui
+    environment: {POSTGRES_HOST_AUTH_METHOD: trust}
+    volumes:
+      - ./demo/postgres.sql:/docker-entrypoint-initdb.d/demo.sql:ro
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "oe_marketdata_writer", "-d", "marketdata"]
+      interval: 2s
+      retries: 60
+    restart: unless-stopped
+
+  keys:
+    build: .
+    image: localhost/openexchange/demo:v1.0.0-rc.1
+    command: keys
+    volumes: [keys:/keys]
+
+  match-0:
+    <<: *oe
+    command: ["match", "0"]
+    volumes: [keys:/keys, match-0:/state]
+  match-1:
+    <<: *oe
+    command: ["match", "1"]
+    volumes: [keys:/keys, match-1:/state]
+  match-2:
+    <<: *oe
+    command: ["match", "2"]
+    volumes: [keys:/keys, match-2:/state]
+  core-0:
+    <<: *oe
+    command: ["core", "0"]
+    volumes: [keys:/keys, core-0:/state]
+  core-1:
+    <<: *oe
+    command: ["core", "1"]
+    volumes: [keys:/keys, core-1:/state]
+  core-2:
+    <<: *oe
+    command: ["core", "2"]
+    volumes: [keys:/keys, core-2:/state]
+  genesis:
+    <<: *oe
+    command: genesis
+    restart: on-failure
+  money-projector:
+    <<: *oe
+    command: money-projector
+  bridge:
+    <<: *oe
+    command: bridge
+  forwarder:
+    <<: *oe
+    command: forwarder
+  gateway:
+    <<: *oe
+    command: gateway
+  stream:
+    <<: *oe
+    command: stream
+  history:
+    <<: *oe
+    command: history
+  marketdata:
+    <<: *oe
+    command: marketdata
+  sim:
+    <<: *oe
+    command: sim
+
+volumes:
+  keys:
+  postgres:
+  match-0:
+  core-0:
+  match-1:
+  core-1:
+  match-2:
+  core-2:
