@@ -13,12 +13,21 @@ API = (sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:3000') + '/api/v2
 
 
 def wait_for_market():
-    """The bots fund themselves first; the market is open for the check once both sides of the BTC book trade."""
+    """The exchange opens and the bots fund themselves first; the market is open for the check once BTC trades."""
     for _ in range(120):
-        if call('GET', '/status')['ready'] and candles():
+        if is_ready() and candles():
             return
         time.sleep(1)
     sys.exit('no trade on BTC-USD within two minutes')
+
+
+def is_ready():
+    """While the exchange starts, the trading screen answers 502 or does not answer at all."""
+    try:
+        with urllib.request.urlopen(API + '/status', timeout=10) as answer:
+            return json.load(answer)['ready']
+    except OSError:
+        return False
 
 
 def candles():
