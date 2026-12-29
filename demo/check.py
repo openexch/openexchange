@@ -13,12 +13,21 @@ API = (sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:3000') + '/api/v2
 
 
 def wait_for_market():
-    """The bots fund themselves first; the market is open for the check once both sides of the BTC book trade."""
+    """The exchange opens and the bots fund themselves first; the market is open for the check once BTC trades."""
     for _ in range(120):
-        if call('GET', '/status')['ready'] and candles():
+        if is_ready() and candles():
             return
         time.sleep(1)
     sys.exit('no trade on BTC-USD within two minutes')
+
+
+def is_ready():
+    """While the exchange starts, the trading screen answers 502 or does not answer at all."""
+    try:
+        with urllib.request.urlopen(API + '/status', timeout=10) as answer:
+            return json.load(answer)['ready']
+    except OSError:
+        return False
 
 
 def candles():
@@ -49,6 +58,17 @@ def balances(token):
     return {row['assetId']: Decimal(row['total']) for row in call('GET', '/balances', token=token)['assets']}
 
 
+def wait_for_locked(token, asset, amount):
+    """The gateway answers balance reads from a short cache, so the change may take a moment to show."""
+    for _ in range(20):
+        rows = call('GET', '/balances', token=token)['assets']
+        locked = next(Decimal(row['locked']) for row in rows if row['assetId'] == asset)
+        if locked == Decimal(amount):
+            return
+        time.sleep(0.5)
+    sys.exit(f'{locked} of asset {asset} is on hold, expected {amount}')
+
+
 def main():
     wait_for_market()
     names = ['check_' + uuid.uuid4().hex[:10] for _ in range(2)]
@@ -60,7 +80,10 @@ def main():
     far_price = str(int(Decimal(candles()[-1]['close']) * Decimal('1.3')))
     sell = call('POST', '/orders', {**order, 'side': 'SELL', 'price': far_price, 'timeInForce': 'GTC'}, seller)
     assert sell['hold']['amount'] == '0.001', sell
+    wait_for_locked(seller, '1', '0.001')
     call('DELETE', '/orders/' + sell['orderId'], token=seller)
+    wait_for_locked(seller, '1', '0')
+    print('a resting order held 0.001 BTC and its cancellation gave it back')
     call('POST', '/orders', {**order, 'side': 'BUY', 'type': 'MARKET', 'timeInForce': 'IOC'}, buyer)
     call('POST', '/orders', {**order, 'side': 'SELL', 'type': 'MARKET', 'timeInForce': 'IOC'}, seller)
     for _ in range(20):
